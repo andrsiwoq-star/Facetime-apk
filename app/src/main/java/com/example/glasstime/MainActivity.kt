@@ -117,9 +117,21 @@ private fun LiquidGlassCard(
     }
 }
 
+private fun hasPermission(context: android.content.Context, permission: String): Boolean {
+    return ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
+}
+
 @Composable
 private fun GlassTimeApp() {
     val context = LocalContext.current
+    val requiredPermissions = remember {
+        arrayOf(
+            Manifest.permission.CAMERA,
+            Manifest.permission.RECORD_AUDIO,
+            Manifest.permission.READ_CONTACTS
+        )
+    }
+
     val contacts = remember {
         listOf(
             GlassContact(1, "Verity", "FaceTime Video", Color(0xFF23324D)),
@@ -132,22 +144,43 @@ private fun GlassTimeApp() {
     var selectedContact by remember { mutableStateOf(contacts.first()) }
     var screenMode by remember { mutableStateOf(ScreenMode.HOME) }
     var showTestMenu by remember { mutableStateOf(false) }
-    var statusText by remember { mutableStateOf("FaceTime Ready") }
 
-    var hasContactsPermission by remember {
+    var cameraGranted by remember {
+        mutableStateOf(hasPermission(context, Manifest.permission.CAMERA))
+    }
+    var micGranted by remember {
+        mutableStateOf(hasPermission(context, Manifest.permission.RECORD_AUDIO))
+    }
+    var contactsGranted by remember {
+        mutableStateOf(hasPermission(context, Manifest.permission.READ_CONTACTS))
+    }
+
+    var statusText by remember {
         mutableStateOf(
-            ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.READ_CONTACTS
-            ) == PackageManager.PERMISSION_GRANTED
+            if (cameraGranted && micGranted) "Camera & Mic Ready" else "Requesting Permissions..."
         )
     }
 
-    val contactsPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        hasContactsPermission = granted
-        statusText = if (granted) "Contacts Enabled" else "Contacts Off"
+    val permissionsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        cameraGranted = results[Manifest.permission.CAMERA] ?: hasPermission(context, Manifest.permission.CAMERA)
+        micGranted = results[Manifest.permission.RECORD_AUDIO] ?: hasPermission(context, Manifest.permission.RECORD_AUDIO)
+        contactsGranted = results[Manifest.permission.READ_CONTACTS] ?: hasPermission(context, Manifest.permission.READ_CONTACTS)
+
+        statusText = when {
+            cameraGranted && micGranted -> "Camera & Mic Ready"
+            cameraGranted -> "Mic Permission Needed"
+            micGranted -> "Camera Permission Needed"
+            else -> "Camera & Mic Denied"
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        val missing = requiredPermissions.filter { !hasPermission(context, it) }.toTypedArray()
+        if (missing.isNotEmpty()) {
+            permissionsLauncher.launch(missing)
+        }
     }
 
     LaunchedEffect(screenMode, selectedContact) {
@@ -192,11 +225,12 @@ private fun GlassTimeApp() {
                 HomeScreen(
                     contacts = contacts,
                     statusText = statusText,
-                    hasContactsPermission = hasContactsPermission,
+                    mediaReady = cameraGranted && micGranted,
+                    contactsGranted = contactsGranted,
                     showTestMenu = showTestMenu,
                     onToggleMenu = { showTestMenu = !showTestMenu },
-                    onRequestContacts = {
-                        contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+                    onRequestPermissions = {
+                        permissionsLauncher.launch(requiredPermissions)
                     },
                     onCallingTest = { contact ->
                         showTestMenu = false
@@ -255,6 +289,13 @@ private fun GlassTimeApp() {
             ScreenMode.ACTIVE_CALL -> {
                 ActiveCallView(
                     contact = selectedContact,
+                    cameraGranted = cameraGranted,
+                    micGranted = micGranted,
+                    onRequestMediaPermissions = {
+                        permissionsLauncher.launch(
+                            arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
+                        )
+                    },
                     onEndCall = {
                         screenMode = ScreenMode.HOME
                         statusText = "Call Ended"
@@ -269,10 +310,11 @@ private fun GlassTimeApp() {
 private fun HomeScreen(
     contacts: List<GlassContact>,
     statusText: String,
-    hasContactsPermission: Boolean,
+    mediaReady: Boolean,
+    contactsGranted: Boolean,
     showTestMenu: Boolean,
     onToggleMenu: () -> Unit,
-    onRequestContacts: () -> Unit,
+    onRequestPermissions: () -> Unit,
     onCallingTest: (GlassContact) -> Unit,
     onIncomingTest: (GlassContact) -> Unit,
     onAutoAnswerTest: (GlassContact) -> Unit
@@ -289,7 +331,7 @@ private fun HomeScreen(
         ) {
             LiquidGlassCard(
                 cornerRadius = 20.dp,
-                modifier = Modifier.clickable(onClick = onRequestContacts)
+                modifier = Modifier.clickable(onClick = onRequestPermissions)
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -298,12 +340,12 @@ private fun HomeScreen(
                 ) {
                     Icon(
                         imageVector = Icons.Default.Person,
-                        contentDescription = "Contacts",
+                        contentDescription = "Permissions",
                         tint = Color.White,
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
-                        text = if (hasContactsPermission) "Contacts" else "Allow",
+                        text = if (mediaReady && contactsGranted) "Ready" else "Perms",
                         style = MaterialTheme.typography.labelMedium,
                         color = Color.White
                     )
@@ -486,57 +528,4 @@ private fun HomeScreen(
                         Column(modifier = Modifier.align(Alignment.BottomStart)) {
                             Text(
                                 text = item.name,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Color.White
-                            )
-                            Text(
-                                text = item.detail,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = Color.White.copy(alpha = 0.78f)
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun CallPromptBox(
-    title: String,
-    contactName: String,
-    subtitle: String,
-    showAnswer: Boolean,
-    onAnswer: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(24.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        LiquidGlassCard(
-            cornerRadius = 32.dp,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
-                modifier = Modifier.padding(28.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = Color.White.copy(alpha = 0.78f)
-                )
-                Box(
-                    modifier = Modifier
-                        .size(76.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.16f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Tex
+             
