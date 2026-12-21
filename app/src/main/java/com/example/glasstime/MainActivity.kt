@@ -27,7 +27,6 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Mic
@@ -362,3 +361,76 @@ private fun HomeScreen(
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = { onCallingTest(contacts.first()) },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Calling Test", maxLines = 1)
+                        }
+                        Button(
+                            onClick = { onIncomingTest(contacts.first()) },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Incoming Test", maxLines = 1)
+                        }
+                    }
+                    Button(
+                        onClick = { onAutoAnswerTest(contacts.first()) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Auto-Answer Test (2s)")
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(2),
+            modifier = Modifier.weight(1f),
+            contentPadding = PaddingValues(bottom = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            items(contacts, key = { it.id }) { item ->
+                LiquidGlassCard(
+                    cornerRadius = 24.dp,
+                    modifier = Modifier
+                        .height(190.dp)
+                        .clickable { onCallingTest(item) }
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(
+                                        item.tint.copy(alpha = 0.72f),
+                                        Color.White.copy(alpha = 0.06f)
+                                    )
+                                )
+                            )
+                            .padding(14.dp)
+                    ) {
+                        Text(
+                            text = item.name,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Color.White,
+                            modifier = Modifier.align(Alignment.TopStart)
+                        )
+                        Text(
+                            text = item.detail,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color.White.copy(alpha = 0.8f),
+                            modifier = Modifier.align(Alignment.BottomStart)
+                        )
+                    }
+                }
+            }
+        }
+
+        Button(
+            onClick = { onCallingTest(contacts.first()) },
+            colors = ButtonDefaults.buttonColors(containerColor = Color(0x
