@@ -27,6 +27,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Mic
@@ -433,4 +434,120 @@ private fun HomeScreen(
 
         Button(
             onClick = { onCallingTest(contacts.first()) },
-            colors = ButtonDefaults.buttonColors(containerColor = Color(0x
+            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF34C759)),
+            shape = RoundedCornerShape(26.dp),
+            modifier = Modifier
+                .align(Alignment.CenterHorizontally)
+                .height(50.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Default.Call,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = " New Call",
+                color = Color.White
+            )
+        }
+    }
+}
+
+@Composable
+private fun CallPromptBox(
+    title: String,
+    contactName: String,
+    subtitle: String,
+    showAnswer: Boolean,
+    onAnswer: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(20.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        LiquidGlassCard(
+            cornerRadius = 28.dp,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = Color.White.copy(alpha = 0.8f)
+                )
+                Text(
+                    text = contactName,
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = Color.White
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color.White.copy(alpha = 0.78f)
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    if (showAnswer) {
+                        Button(
+                            onClick = onAnswer,
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF34C759)),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Answer", color = Color.White)
+                        }
+                    }
+                    Button(
+                        onClick = onDismiss,
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE53935)),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(if (showAnswer) "Decline" else "Cancel", color = Color.White)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ActiveCallView(
+    contact: GlassContact,
+    onEndCall: () -> Unit
+) {
+    var cameraOff by remember { mutableStateOf(false) }
+    var micMuted by remember { mutableStateOf(false) }
+    var frontCamera by remember { mutableStateOf(true) }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        contact.tint.copy(alpha = 0.65f),
+                        Color(0xFF10151F),
+                        Color(0xFF1A1224)
+                    )
+                )
+            )
+            .padding(16.dp)
+    ) {
+        LiquidGlassCard(
+            cornerRadius = 20.dp,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 24.dp)
+        ) {
+            Text(
+                text = "${contact.name} · ${if (cameraOff) "Camera Off" else "In Call"}",
+                style = MaterialTheme.typography.title
