@@ -1,8 +1,10 @@
 package com.example.glasstime
 
 import android.Manifest
+import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.provider.ContactsContract
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -10,10 +12,10 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,9 +23,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -48,6 +48,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -55,19 +56,10 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.delay
 
-private data class GlassContact(
-    val id: Int,
-    val name: String,
-    val detail: String,
-    val tint: Color
-)
-
-private enum class ScreenMode {
-    HOME,
-    CALLING_TEST,
-    INCOMING_TEST,
-    AUTO_ANSWER_TEST,
-    ACTIVE_CALL
+private enum class CallScreenState {
+    INCOMING,
+    ACTIVE_CALL,
+    HOME_GRID
 }
 
 class MainActivity : ComponentActivity() {
@@ -75,14 +67,43 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
-                GlassTimeApp()
+                GlassTimeRoot()
             }
         }
     }
 }
 
+private fun isPermissionGranted(context: Context, permission: String): Boolean {
+    return ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
+}
+
+private fun loadContactsList(context: Context): List<String> {
+    if (!isPermissionGranted(context, Manifest.permission.READ_CONTACTS)) {
+        return listOf("Contact", "Alex", "Tablet", "Group")
+    }
+    val names = mutableListOf<String>()
+    context.contentResolver.query(
+        ContactsContract.Contacts.CONTENT_URI,
+        arrayOf(ContactsContract.Contacts.DISPLAY_NAME_PRIMARY),
+        null,
+        null,
+        "${ContactsContract.Contacts.DISPLAY_NAME_PRIMARY} ASC"
+    )?.use { cursor ->
+        val nameIndex = cursor.getColumnIndex(ContactsContract.Contacts.DISPLAY_NAME_PRIMARY)
+        while (cursor.moveToNext() && names.size < 8) {
+            if (nameIndex >= 0) {
+                val displayName = cursor.getString(nameIndex)?.trim()
+                if (!displayName.isNullOrEmpty()) {
+                    names.add(displayName)
+                }
+            }
+        }
+    }
+    return if (names.isEmpty()) listOf("Contact", "Alex", "Tablet", "Group") else names
+}
+
 @Composable
-private fun LiquidGlassCard(
+private fun GlassCard(
     modifier: Modifier = Modifier,
     cornerRadius: Dp = 24.dp,
     content: @Composable () -> Unit
@@ -91,12 +112,12 @@ private fun LiquidGlassCard(
     Surface(
         modifier = modifier.clip(shape),
         shape = shape,
-        color = Color.White.copy(alpha = 0.14f),
+        color = Color.White.copy(alpha = 0.15f),
         border = BorderStroke(
             width = 1.dp,
             brush = Brush.verticalGradient(
                 colors = listOf(
-                    Color.White.copy(alpha = 0.58f),
+                    Color.White.copy(alpha = 0.55f),
                     Color.White.copy(alpha = 0.14f)
                 )
             )
@@ -117,14 +138,10 @@ private fun LiquidGlassCard(
     }
 }
 
-private fun hasPermission(context: android.content.Context, permission: String): Boolean {
-    return ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
-}
-
 @Composable
-private fun GlassTimeApp() {
+private fun GlassTimeRoot() {
     val context = LocalContext.current
-    val requiredPermissions = remember {
+    val startupPermissions = remember {
         arrayOf(
             Manifest.permission.CAMERA,
             Manifest.permission.RECORD_AUDIO,
@@ -132,78 +149,53 @@ private fun GlassTimeApp() {
         )
     }
 
-    val contacts = remember {
-        listOf(
-            GlassContact(1, "Verity", "FaceTime Video", Color(0xFF23324D)),
-            GlassContact(2, "Alex", "Today · 9:30 AM", Color(0xFF33264A)),
-            GlassContact(3, "Tablet", "FaceTime Video", Color(0xFF3A2438)),
-            GlassContact(4, "Group", "3 People", Color(0xFF1F383C))
-        )
-    }
-
-    var selectedContact by remember { mutableStateOf(contacts.first()) }
-    var screenMode by remember { mutableStateOf(ScreenMode.HOME) }
-    var showTestMenu by remember { mutableStateOf(false) }
+    var contactName by remember { mutableStateOf("Contact") }
+    var people by remember { mutableStateOf(loadContactsList(context)) }
+    var screenState by remember { mutableStateOf(CallScreenState.INCOMING) }
+    var quickNote by remember { mutableStateOf("FaceTime Video") }
 
     var cameraGranted by remember {
-        mutableStateOf(hasPermission(context, Manifest.permission.CAMERA))
+        mutableStateOf(isPermissionGranted(context, Manifest.permission.CAMERA))
     }
     var micGranted by remember {
-        mutableStateOf(hasPermission(context, Manifest.permission.RECORD_AUDIO))
+        mutableStateOf(isPermissionGranted(context, Manifest.permission.RECORD_AUDIO))
     }
     var contactsGranted by remember {
-        mutableStateOf(hasPermission(context, Manifest.permission.READ_CONTACTS))
+        mutableStateOf(isPermissionGranted(context, Manifest.permission.READ_CONTACTS))
     }
 
-    var statusText by remember {
-        mutableStateOf(
-            if (cameraGranted && micGranted) "Camera & Mic Ready" else "Requesting Permissions..."
-        )
-    }
-
-    val permissionsLauncher = rememberLauncherForActivityResult(
+    val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
-    ) { results ->
-        cameraGranted = results[Manifest.permission.CAMERA] ?: hasPermission(context, Manifest.permission.CAMERA)
-        micGranted = results[Manifest.permission.RECORD_AUDIO] ?: hasPermission(context, Manifest.permission.RECORD_AUDIO)
-        contactsGranted = results[Manifest.permission.READ_CONTACTS] ?: hasPermission(context, Manifest.permission.READ_CONTACTS)
-
-        statusText = when {
-            cameraGranted && micGranted -> "Camera & Mic Ready"
-            cameraGranted -> "Mic Permission Needed"
-            micGranted -> "Camera Permission Needed"
-            else -> "Camera & Mic Denied"
+    ) { result ->
+        cameraGranted = result[Manifest.permission.CAMERA] ?: isPermissionGranted(context, Manifest.permission.CAMERA)
+        micGranted = result[Manifest.permission.RECORD_AUDIO] ?: isPermissionGranted(context, Manifest.permission.RECORD_AUDIO)
+        contactsGranted = result[Manifest.permission.READ_CONTACTS] ?: isPermissionGranted(context, Manifest.permission.READ_CONTACTS)
+        val loaded = loadContactsList(context)
+        people = loaded
+        if (contactsGranted && loaded.isNotEmpty()) {
+            contactName = loaded.first()
         }
     }
 
     LaunchedEffect(Unit) {
-        val missing = requiredPermissions.filter { !hasPermission(context, it) }.toTypedArray()
+        val loaded = loadContactsList(context)
+        people = loaded
+        if (contactsGranted && loaded.isNotEmpty()) {
+            contactName = loaded.first()
+        }
+        val missing = startupPermissions.filter { !isPermissionGranted(context, it) }.toTypedArray()
         if (missing.isNotEmpty()) {
-            permissionsLauncher.launch(missing)
+            permissionLauncher.launch(missing)
         }
     }
 
-    LaunchedEffect(screenMode, selectedContact) {
-        when (screenMode) {
-            ScreenMode.CALLING_TEST -> {
-                statusText = "Calling ${selectedContact.name}..."
-                delay(1800L)
-                if (screenMode == ScreenMode.CALLING_TEST) {
-                    screenMode = ScreenMode.ACTIVE_CALL
-                    statusText = "Connected · ${selectedContact.name}"
-                }
+    LaunchedEffect(screenState, quickNote) {
+        if (quickNote == "Auto-Answer 2s" && screenState == CallScreenState.INCOMING) {
+            delay(2000L)
+            if (screenState == CallScreenState.INCOMING) {
+                quickNote = "FaceTime Video"
+                screenState = CallScreenState.ACTIVE_CALL
             }
-
-            ScreenMode.AUTO_ANSWER_TEST -> {
-                statusText = "Auto-answering ${selectedContact.name}..."
-                delay(2000L)
-                if (screenMode == ScreenMode.AUTO_ANSWER_TEST) {
-                    screenMode = ScreenMode.ACTIVE_CALL
-                    statusText = "Answered · ${selectedContact.name}"
-                }
-            }
-
-            else -> Unit
         }
     }
 
@@ -213,92 +205,74 @@ private fun GlassTimeApp() {
             .background(
                 Brush.verticalGradient(
                     colors = listOf(
-                        Color(0xFF162033),
-                        Color(0xFF090C12),
-                        Color(0xFF22142F)
+                        Color(0xFF1A2232),
+                        Color(0xFF0A0D12),
+                        Color(0xFF1D1528)
                     )
                 )
             )
     ) {
-        when (screenMode) {
-            ScreenMode.HOME -> {
-                HomeScreen(
-                    contacts = contacts,
-                    statusText = statusText,
-                    mediaReady = cameraGranted && micGranted,
+        when (screenState) {
+            CallScreenState.INCOMING -> {
+                IncomingContactScreen(
+                    contactName = contactName,
+                    subtitle = quickNote,
+                    cameraGranted = cameraGranted,
+                    micGranted = micGranted,
                     contactsGranted = contactsGranted,
-                    showTestMenu = showTestMenu,
-                    onToggleMenu = { showTestMenu = !showTestMenu },
                     onRequestPermissions = {
-                        permissionsLauncher.launch(requiredPermissions)
+                        permissionLauncher.launch(startupPermissions)
                     },
-                    onCallingTest = { contact ->
-                        showTestMenu = false
-                        selectedContact = contact
-                        screenMode = ScreenMode.CALLING_TEST
-                    },
-                    onIncomingTest = { contact ->
-                        showTestMenu = false
-                        selectedContact = contact
-                        statusText = "Incoming from ${contact.name}"
-                        screenMode = ScreenMode.INCOMING_TEST
-                    },
-                    onAutoAnswerTest = { contact ->
-                        showTestMenu = false
-                        selectedContact = contact
-                        screenMode = ScreenMode.AUTO_ANSWER_TEST
-                    }
-                )
-            }
-
-            ScreenMode.CALLING_TEST -> {
-                CallPromptBox(
-                    title = "FaceTime Video",
-                    contactName = selectedContact.name,
-                    subtitle = "Connecting...",
-                    showAnswer = false,
-                    onAnswer = { screenMode = ScreenMode.ACTIVE_CALL },
-                    onDismiss = {
-                        screenMode = ScreenMode.HOME
-                        statusText = "Call Cancelled"
-                    }
-                )
-            }
-
-            ScreenMode.INCOMING_TEST, ScreenMode.AUTO_ANSWER_TEST -> {
-                CallPromptBox(
-                    title = if (screenMode == ScreenMode.AUTO_ANSWER_TEST) {
-                        "Incoming · Auto-Answer 2s"
-                    } else {
-                        "Incoming FaceTime"
-                    },
-                    contactName = selectedContact.name,
-                    subtitle = "Video Call",
-                    showAnswer = true,
                     onAnswer = {
-                        screenMode = ScreenMode.ACTIVE_CALL
-                        statusText = "Connected · ${selectedContact.name}"
+                        quickNote = "FaceTime Video"
+                        screenState = CallScreenState.ACTIVE_CALL
                     },
-                    onDismiss = {
-                        screenMode = ScreenMode.HOME
-                        statusText = "Call Declined"
+                    onDecline = {
+                        screenState = CallScreenState.HOME_GRID
+                    },
+                    onAutoAnswerTwoSec = {
+                        quickNote = "Auto-Answer 2s"
                     }
                 )
             }
 
-            ScreenMode.ACTIVE_CALL -> {
-                ActiveCallView(
-                    contact = selectedContact,
+            CallScreenState.ACTIVE_CALL -> {
+                ActiveVideoCallScreen(
+                    contactName = contactName,
                     cameraGranted = cameraGranted,
                     micGranted = micGranted,
                     onRequestMediaPermissions = {
-                        permissionsLauncher.launch(
+                        permissionLauncher.launch(
                             arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
                         )
                     },
                     onEndCall = {
-                        screenMode = ScreenMode.HOME
-                        statusText = "Call Ended"
+                        screenState = CallScreenState.HOME_GRID
+                    },
+                    onOpenContacts = {
+                        screenState = CallScreenState.HOME_GRID
+                    }
+                )
+            }
+
+            CallScreenState.HOME_GRID -> {
+                ContactsAndCallLauncherScreen(
+                    people = people,
+                    cameraGranted = cameraGranted,
+                    micGranted = micGranted,
+                    contactsGranted = contactsGranted,
+                    onRequestPermissions = {
+                        permissionLauncher.launch(startupPermissions)
+                    },
+                    onCallContact = { name ->
+                        contactName = name
+                        quickNote = "FaceTime Video"
+                        screenState = CallScreenState.ACTIVE_CALL
+                    },
+                    onSimulateIncoming = { name ->
+                        contactName = name
+                        quickNote = "FaceTime Video"
+                        screenState = CallScreenState.INCOMING
                     }
                 )
             }
@@ -307,225 +281,82 @@ private fun GlassTimeApp() {
 }
 
 @Composable
-private fun HomeScreen(
-    contacts: List<GlassContact>,
-    statusText: String,
-    mediaReady: Boolean,
+private fun IncomingContactScreen(
+    contactName: String,
+    subtitle: String,
+    cameraGranted: Boolean,
+    micGranted: Boolean,
     contactsGranted: Boolean,
-    showTestMenu: Boolean,
-    onToggleMenu: () -> Unit,
     onRequestPermissions: () -> Unit,
-    onCallingTest: (GlassContact) -> Unit,
-    onIncomingTest: (GlassContact) -> Unit,
-    onAutoAnswerTest: (GlassContact) -> Unit
+    onAnswer: () -> Unit,
+    onDecline: () -> Unit,
+    onAutoAnswerTwoSec: () -> Unit
 ) {
+    var dragTotal by remember { mutableStateOf(0f) }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp, vertical = 28.dp)
+            .padding(horizontal = 22.dp, vertical = 32.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.SpaceBetween
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            LiquidGlassCard(
-                cornerRadius = 20.dp,
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.titleMedium,
+                color = Color.White.copy(alpha = 0.85f)
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = contactName,
+                style = MaterialTheme.typography.displaySmall,
+                fontWeight = FontWeight.Medium,
+                color = Color.White
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            GlassCard(
+                cornerRadius = 16.dp,
                 modifier = Modifier.clickable(onClick = onRequestPermissions)
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Person,
-                        contentDescription = "Permissions",
-                        tint = Color.White,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = if (mediaReady && contactsGranted) "Ready" else "Perms",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = Color.White
-                    )
-                }
-            }
-
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
-                    text = "FaceTime",
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color.White
+                    text = "Cam ${if (cameraGranted) "OK" else "Off"} · Mic ${if (micGranted) "OK" else "Off"} · Contacts ${if (contactsGranted) "OK" else "Off"}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Color.White,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                 )
-                Text(
-                    text = statusText,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Color.White.copy(alpha = 0.72f)
-                )
-            }
-
-            LiquidGlassCard(
-                cornerRadius = 20.dp,
-                modifier = Modifier.clickable(onClick = onToggleMenu)
-            ) {
-                Box(
-                    modifier = Modifier.padding(9.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Menu,
-                        contentDescription = "Options",
-                        tint = Color.White,
-                        modifier = Modifier.size(19.dp)
-                    )
-                }
             }
         }
 
-        Spacer(modifier = Modifier.height(14.dp))
-
-        LiquidGlassCard(
-            cornerRadius = 24.dp,
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable { onCallingTest(contacts.first()) }
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 18.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth(0.75f),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(Color(0xFF34C759)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Call,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                    Column {
-                        Text(
-                            text = "New FaceTime",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color.White
-                        )
-                        Text(
-                            text = "Tap to start video call",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color.White.copy(alpha = 0.72f)
-                        )
-                    }
-                }
-                Text(
-                    text = "Video",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = Color(0xFF34C759)
-                )
-            }
-        }
-
-        if (showTestMenu) {
-            Spacer(modifier = Modifier.height(12.dp))
-            LiquidGlassCard(
-                cornerRadius = 22.dp,
-                modifier = Modifier.fillMaxWidth()
-            ) {
                 Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.clickable(onClick = onAutoAnswerTwoSec)
                 ) {
                     Text(
-                        text = "Call Simulations",
-                        style = MaterialTheme.typography.titleSmall,
+                        text = "Auto 2s",
+                        style = MaterialTheme.typography.labelLarge,
                         color = Color.White
                     )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Button(
-                            onClick = { onCallingTest(contacts.first()) },
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text("Outgoing", maxLines = 1)
-                        }
-                        Button(
-                            onClick = { onIncomingTest(contacts.first()) },
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text("Incoming", maxLines = 1)
-                        }
-                    }
-                    Button(
-                        onClick = { onAutoAnswerTest(contacts.first()) },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("Auto-Answer (2s)")
-                    }
+                    Text(
+                        text = "Test",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.7f)
+                    )
                 }
-            }
-        }
 
-        Spacer(modifier = Modifier.height(16.dp))
-
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(2),
-            modifier = Modifier.weight(1f),
-            contentPadding = PaddingValues(bottom = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            items(contacts, key = { it.id }) { item ->
-                LiquidGlassCard(
-                    cornerRadius = 26.dp,
-                    modifier = Modifier
-                        .height(186.dp)
-                        .clickable { onCallingTest(item) }
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.clickable(onClick = onDecline)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(
-                                Brush.verticalGradient(
-                                    colors = listOf(
-                                        item.tint.copy(alpha = 0.78f),
-                                        Color.White.copy(alpha = 0.05f)
-                                    )
-                                )
-                            )
-                            .padding(14.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .size(34.dp)
-                                .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.16f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = item.name.take(1),
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White
-                            )
-                        }
-                        Column(modifier = Modifier.align(Alignment.BottomStart)) {
-                            Text(
-                                text = item.name,
-             
+                    Text(
+                        text = "Decline",
+                        style = MaterialTheme.typography.label
