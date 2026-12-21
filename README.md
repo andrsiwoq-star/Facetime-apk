@@ -1,24 +1,21 @@
 # GlassTime
 
-A FaceTime-style Android video calling prototype built with **Kotlin** and **Jetpack Compose**, featuring a translucent "liquid glass" UI.
+**GlassTime** is a FaceTime-style Android video calling prototype built with **Kotlin** and **Jetpack Compose**, featuring a translucent "liquid glass" UI, camera and call state controls, and sound effects.
 
 ## Features
-- **Liquid Glass UI:** Custom `LiquidGlassCard` component with translucent surfaces and specular gradient borders.
-- **Home Grid:** Contact cards showing call status and quick-launch taps.
-- **Call Simulation Menu:**
-  - Outgoing **Calling Test** (auto-connects after 1.8s)
-  - Manual **Incoming Call Test**
-  - **Auto-Answer Test** (answers after 2s)
-- **Active Call Screen:** Toggles for camera, microphone, front/back preview tap, and end call.
-- **Permissions:** Runtime `READ_CONTACTS` permission prompt.
 
-## Building & Downloading the APK
-This project builds automatically using **GitHub Actions** (`.github/workflows/build.yml`).
+* **Liquid Glass UI:** Custom `LiquidGlassCard` components with translucent surfaces and specular gradient borders.
+* **Home Grid:** Contact cards showing call status and quick-launch call actions.
+* **Call Simulation Menu:**
+  * **Outgoing Calling Test:** Auto-connects after a short delay.
+  * **Manual Incoming Call Test:** Trigger an incoming call preview on demand.
+  * **Auto-Answer Test:** Answers incoming calls automatically.
+* **Active Call Screen:** Controls for toggling the camera, muting/unmuting the microphone, switching front/back preview, and ending a call.
+* **Call & UI Audio:** Bundled `.wav` sound resources (`ringtone.wav`, `connect.wav`, `flip.wav`, `end_call.wav`) in `app/src/main/res/raw/`.
+* **Permissions:** Runtime permission handling (`READ_CONTACTS` and camera/audio permissions as configured in `AndroidManifest.xml`).
 
-1. Open the **Actions** tab in this repository.
-2. Select the latest green **Build Android APK** workflow run.
-3. Scroll down to **Artifacts** and download **`app-debug-apk`**.
-4. Extract the `.zip` and install the `.apk` on your Android device.
+## Project Structure
 
-## Notes
-- Developed and maintained directly from mobile via the GitHub web editor and Actions CI/CD.
+* `app/src/main/java/com/example/glasstime/MainActivity.kt` — Main Compose UI, call simulation states, and call screen logic.
+* `app/src/main/AndroidManifest.xml` — App package metadata and required permissions.
+* `app
